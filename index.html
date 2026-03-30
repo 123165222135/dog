@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <title>動物問答掃描遊戲</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- html5-qrcode CDN -->
+    <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+    <style>
+        body { font-family: Arial, "Microsoft JhengHei", sans-serif; background: #f9f9f9; margin:0; padding:0; }
+        .container { max-width: 460px; margin: 30px auto 0; background:white; border-radius:18px; box-shadow: 0 3px 12px #aaa3; padding: 28px 20px 24px; }
+        h1 { text-align:center; margin-top:0; }
+        #question-img { width: 180px; height: 180px; display: block; margin: 0 auto 15px; object-fit: contain; }
+        #question-audio { display: block; margin: 10px auto 20px; }
+        #score, #progress { text-align:center; margin:8px 0; font-size:1.1em;}
+        #scanner { margin: 0 auto; }
+        #next-btn, #restart-btn {
+            display: block; margin:16px auto 0; font-size: 1rem; padding: 8px 30px;
+            border-radius: 8px; border:1px solid #bbb; background:#eef; cursor:pointer;
+        }
+        #next-btn:disabled { background:#eee; cursor:not-allowed; }
+        #result { text-align:center; color:#1976d2; font-size:1.1rem; font-weight: bold; margin:14px 0 6px;}
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>動物問答掃描遊戲</h1>
+    <div id="score">分數：0 / 10</div>
+    <div id="progress">第 1 / 10 題</div>
+    <img id="question-img" src="" alt="動物圖示">
+    <audio id="question-audio" controls></audio>
+    <div id="result"></div>
+    <div style="margin:18px 0;">
+        <div id="scanner" style="width:320px;"></div>
+    </div>
+    <button id="restart-btn" style="display:none;">重新開始</button>
+</div>
+<script>
+const animalList = [
+    {name:'狗', code:'1'},
+    {name:'貓', code:'2'},
+    {name:'牛', code:'3'},
+    {name:'羊', code:'4'}
+];
+
+let questions = []; // Each: {code, name}
+let current = 0;
+let score = 0;
+let html5QrCode = null;
+let scannerRunning = false;
+let awaitingNext = false;
+let autoNextTimeout = null;
+
+// Utility to shuffle array
+function shuffle(arr) {
+    for (let i = arr.length-1; i > 0; i--) {
+        const j = Math.floor(Math.random()*(i+1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+}
+
+function generateQuestions() {
+    let arr = [];
+    for (let i=0; i<10; i++) {
+        let animal = animalList[Math.floor(Math.random()*animalList.length)];
+        arr.push({code: animal.code, name: animal.name});
+    }
+    shuffle(arr);
+    return arr;
+}
+
+function showQuestion(idx) {
+    let q = questions[idx];
+    if (!q) return;
+    document.getElementById("question-img").src = `assets/images/${q.code}.png`;
+    document.getElementById("question-img").alt = q.name;
+    document.getElementById("question-audio").src = `assets/audio/${q.code}.mp3`;
+    document.getElementById("score").textContent = `分數：${score} / ${questions.length}`;
+    document.getElementById("progress").textContent = `第 ${idx+1} / ${questions.length} 題`;
+    document.getElementById("result").textContent = "";
+    document.getElementById("restart-btn").style.display = "none";
+    // 保持掃描器啟動，不要stop/start
+    awaitingNext = false;
+}
+
+function handleResult(decodedText) {
+    if (awaitingNext) return;
+    let text = decodedText.trim();
+    let validCodes = ["1", "2", "3", "4"];
+    let currQ = questions[current];
+    if (text === currQ.code) {
+        score++;
+        document.getElementById("result").textContent = "恭喜答對！";
+        document.getElementById("score").textContent = `分數：${score} / ${questions.length}`;
+        awaitingNext = true;
+        // Prevent multiple autoNext
+        if (autoNextTimeout) clearTimeout(autoNextTimeout);
+        if (current === questions.length-1) {
+            autoNextTimeout = setTimeout(() => {
+                document.getElementById("result").textContent = `遊戲結束！你的分數是 ${score} / ${questions.length}`;
+                document.getElementById("restart-btn").style.display = "";
+            }, 700);
+        } else {
+            autoNextTimeout = setTimeout(() => {
+                current++;
+                showQuestion(current);
+            }, 700);
+        }
+    } else if (validCodes.includes(text)) {
+        document.getElementById("result").textContent = "答錯囉，再試一次！";
+        // 不做任何自動切換，掃描器維持開啟
+    }
+}
+
+function startScanner() {
+    if (scannerRunning) return;
+    html5QrCode = html5QrCode || new Html5Qrcode("scanner");
+    let config = { fps:10, qrbox:{width:200, height:200} };
+    scannerRunning = true;
+    html5QrCode.start(
+        { facingMode: "environment" },
+        config,
+        decodedText => {
+            handleResult(decodedText);
+        },
+        () => {}
+    ).catch(err => {
+        document.getElementById("result").textContent = "⚠️ 無法啟動掃描器, 請允許相機權限!";
+        scannerRunning = false;
+    });
+}
+
+function stopScanner() {
+    if (html5QrCode && scannerRunning) {
+        html5QrCode.stop().then(() => {
+            scannerRunning = false;
+        }).catch(() => {
+            scannerRunning = false;
+        });
+    }
+}
+
+document.getElementById("restart-btn").onclick = function() {
+    if (autoNextTimeout) clearTimeout(autoNextTimeout);
+    current = 0;
+    score = 0;
+    questions = generateQuestions();
+    showQuestion(current);
+};
+
+window.onload = function() {
+    questions = generateQuestions();
+    showQuestion(current);
+    startScanner();
+};
+
+// 停止掃描器當頁面被卸載
+window.onbeforeunload = function(){
+    stopScanner();
+};
+</script>
+</body>
+</html>
